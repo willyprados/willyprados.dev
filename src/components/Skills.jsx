@@ -1,6 +1,6 @@
 import React from "react";
 import {
-  SiCss3,
+  SiCss,
   SiGit,
   SiHtml5,
   SiJavascript,
@@ -22,7 +22,7 @@ export default function Skills() {
       <SiNextdotjs />
       <SiAstro />
       <SiHtml5 />
-      <SiCss3 />
+      <SiCss />
       <SiTailwindcss />
       <SiFigma />
       <SiNodedotjs />
