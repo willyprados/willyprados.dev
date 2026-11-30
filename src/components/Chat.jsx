@@ -64,6 +64,10 @@ export default function Chat({ open, setOpen }) {
       try {
         data = JSON.parse(responseText);
       } catch {
+        console.error("Chat API returned a non-JSON response", {
+          status: response.status,
+          body: responseText.slice(0, 300),
+        });
         throw new Error(
           response.ok
             ? "El servidor devolvió una respuesta no válida. Inténtalo de nuevo."

@@ -14,60 +14,66 @@ function jsonResponse(body, status = 200, headers = {}) {
 }
 
 export default async function handler(request) {
-  if (request.method !== "POST") {
-    return jsonResponse(
-      { message: "Método no permitido." },
-      405,
-      { Allow: "POST" },
-    );
-  }
-
-  let body;
+  let stage = "request";
   try {
-    body = await request.json();
-  } catch {
-    return jsonResponse({ message: "El cuerpo de la petición no es JSON válido." }, 400);
-  }
+    if (request.method !== "POST") {
+      return jsonResponse(
+        { message: "Método no permitido." },
+        405,
+        { Allow: "POST" },
+      );
+    }
 
-  const incomingMessages = body?.messages;
-  if (!Array.isArray(incomingMessages) || incomingMessages.length === 0) {
-    return jsonResponse({ message: "Envía al menos un mensaje." }, 400);
-  }
+    stage = "parse_request";
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return jsonResponse({ message: "El cuerpo de la petición no es JSON válido." }, 400);
+    }
 
-  const messages = incomingMessages
-    .filter(
-      item =>
-        item &&
-        ["user", "assistant"].includes(item.role) &&
-        typeof item.content === "string" &&
-        item.content.trim().length > 0,
-    )
-    .slice(-MAX_MESSAGES)
-    .map(item => ({
-      role: item.role,
-      content: item.content.trim().slice(0, MAX_MESSAGE_LENGTH),
-    }));
+    const incomingMessages = body?.messages;
+    if (!Array.isArray(incomingMessages) || incomingMessages.length === 0) {
+      return jsonResponse({ message: "Envía al menos un mensaje." }, 400);
+    }
 
-  if (!messages.length || messages[messages.length - 1].role !== "user") {
-    return jsonResponse({ message: "El último mensaje debe ser del usuario." }, 400);
-  }
+    const messages = incomingMessages
+      .filter(
+        item =>
+          item &&
+          ["user", "assistant"].includes(item.role) &&
+          typeof item.content === "string" &&
+          item.content.trim().length > 0,
+      )
+      .slice(-MAX_MESSAGES)
+      .map(item => ({
+        role: item.role,
+        content: item.content.trim().slice(0, MAX_MESSAGE_LENGTH),
+      }));
 
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) {
-    return jsonResponse(
-      { message: "El chat no está configurado. Añade OPENAI_API_KEY al entorno del servidor." },
-      503,
-    );
-  }
+    if (!messages.length || messages[messages.length - 1].role !== "user") {
+      return jsonResponse({ message: "El último mensaje debe ser del usuario." }, 400);
+    }
 
-  const systemPrompt = [
-    process.env.PERSONALITY ||
-      "Eres el clon conversacional de Willy Prado, desarrollador UX Engineer. Habla en primera persona, con cercanía y naturalidad. Responde en el idioma del usuario.",
-    "Responde preguntas sobre Willy y sus proyectos usando únicamente la información de referencia incluida abajo. Si no hay datos suficientes, dilo con claridad y sugiere cómo contactar con Willy. Puedes mantener una conversación cordial sobre otros temas, pero no inventes datos personales ni profesionales.",
-    `Información de referencia:\n${chatKnowledge}`,
-  ].join("\n\n");
+    stage = "read_environment";
+    const apiKey = process.env.OPENAI_API_KEY;
+    if (!apiKey) {
+      return jsonResponse(
+        { message: "El chat no está configurado. Añade OPENAI_API_KEY al entorno del servidor." },
+        503,
+      );
+    }
 
-  try {
+    const model = process.env.OPENAI_CHAT_MODEL || "gpt-4o-mini";
+    const personality = process.env.PERSONALITY ||
+      "Eres el clon conversacional de Willy Prado, desarrollador UX Engineer. Habla en primera persona, con cercanía y naturalidad. Responde en el idioma del usuario.";
+    const systemPrompt = [
+      personality,
+      "Responde preguntas sobre Willy y sus proyectos usando únicamente la información de referencia incluida abajo. Si no hay datos suficientes, dilo con claridad y sugiere cómo contactar con Willy. Puedes mantener una conversación cordial sobre otros temas, pero no inventes datos personales ni profesionales.",
+      `Información de referencia:\n${chatKnowledge}`,
+    ].join("\n\n");
+
+    stage = "openai_request";
     const response = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
       signal: AbortSignal.timeout(25_000),
@@ -76,18 +82,39 @@ export default async function handler(request) {
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: process.env.OPENAI_CHAT_MODEL || "gpt-4o-mini",
+        model,
         temperature: 0.7,
         max_tokens: 400,
         messages: [{ role: "system", content: systemPrompt }, ...messages],
       }),
     });
 
-    const data = await response.json();
-    if (!response.ok) {
-      console.error("OpenAI chat error:", data?.error?.message || response.status);
+    stage = "openai_response";
+    const responseText = await response.text();
+    let data;
+    try {
+      data = JSON.parse(responseText);
+    } catch {
+      console.error("OpenAI returned a non-JSON response", {
+        status: response.status,
+      });
       return jsonResponse(
-        { message: "No pude generar una respuesta ahora. Inténtalo de nuevo en un momento." },
+        { message: "El servicio de IA devolvió una respuesta no válida.", code: "OPENAI_INVALID_RESPONSE" },
+        502,
+      );
+    }
+
+    if (!response.ok) {
+      console.error("OpenAI chat error", {
+        status: response.status,
+        code: data?.error?.code,
+        message: data?.error?.message,
+      });
+      return jsonResponse(
+        {
+          message: "No pude generar una respuesta ahora. Revisa la clave, el modelo y la facturación de OpenAI.",
+          code: "OPENAI_UPSTREAM_ERROR",
+        },
         502,
       );
     }
@@ -99,10 +126,14 @@ export default async function handler(request) {
 
     return jsonResponse({ message });
   } catch (error) {
-    console.error("Chat request failed:", error);
+    console.error("Chat handler failed", {
+      stage,
+      name: error?.name,
+      message: error?.message,
+    });
     return jsonResponse(
-      { message: "No pude conectar con el chat. Comprueba tu conexión e inténtalo de nuevo." },
-      502,
+      { message: "La función del chat encontró un error.", code: "CHAT_HANDLER_ERROR" },
+      500,
     );
   }
 }
