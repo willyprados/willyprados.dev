@@ -1,302 +1,191 @@
 import Image from "next/image";
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import Typewriter from "typewriter-effect";
-import axios from "axios";
-import { useRouter } from "next/router";
 import { GrClose } from "react-icons/gr";
-
 import me from "@/assets/images/willy_1x1.webp";
 
+const greeting = {
+  role: "assistant",
+  content: "¡Hola! Soy el clon de Willy. ¿Qué te gustaría saber sobre mí o mis proyectos?",
+};
+
 export default function Chat({ open, setOpen }) {
-  // const [open, setOpen] = React.useState(false);
-  const [focus, setFocus] = React.useState(false);
-  const [text, setText] = React.useState("");
-  const [chat, setChat] = React.useState([
-    {
-      user: "bot",
-      message: "Hola, soy el clon de Willy. ¿Qué te gustaría saber de mí?",
-      animate: true,
-    },
-  ]);
-  const [loading, setLoading] = React.useState(false);
-  const [isTyping, setIsTyping] = React.useState(true);
-  const [error, setError] = React.useState(false);
-  const [emotion, setEmotion] = React.useState("normal");
+  const [messages, setMessages] = useState([greeting]);
+  const [text, setText] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const inputRef = useRef(null);
+  const chatRef = useRef(null);
 
-  const emotions = {
-    happy: "😄",
-    sad: "😢",
-    surprised: "😲",
-    confused: "😕",
-    pokerface: "😐",
-    excited: "😁",
-    scared: "😨",
-    in_love: "😍",
-    angry: "😠",
-    neutral: "🙂",
-    shy: "😳",
-    nervous: "😅",
-  };
+  useEffect(() => {
+    if (!open) return undefined;
 
-  const chatRef = useChatScroll(chat);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    inputRef.current?.focus();
 
-  const handleChange = e => {
-    setText(e.target.value);
-  };
-
-  const removeAnimation = index => {
-    const newChat = [...chat];
-    newChat[index].animate = false;
-    setChat(newChat);
-  };
-
-  const handleSubmit = async e => {
-    e?.preventDefault();
-    setLoading(true);
-    setFocus(false);
-
-    const query = text;
-    setText("");
-
-    if (text.trim() === "") {
-      setText("");
-      return;
-    }
-
-    setChat(prev => [...prev, { user: "user", message: query }]);
-
-    let res;
-    let message = "";
-
-    await axios
-      .post("/api/chat", {
-        query: query,
-      })
-      .then(function (response) {
-        // console.log(response.data.message);
-
-        try {
-          const regex = /{(.*)}/;
-          const matches = regex.exec(response.data.message);
-          const stringify = matches[1].replace(/`/g, '"');
-          const objectJson = JSON.parse("{" + stringify + "}");
-
-          res = objectJson;
-
-          message = res.message;
-          setEmotion(res.emotion);
-          setLoading(false);
-        } catch (error) {
-          // console.log(error);
-          message = response.data.message;
-          setEmotion("nervous");
-          setLoading(false);
-        }
-      })
-      .catch(function (error) {
-        console.log(error);
-        setLoading(false);
-        setError(true);
-        setIsTyping(false);
-      });
-
-    const newMessage = {
-      user: "bot",
-      message: message,
-      animate: true,
+    const handleKeyDown = event => {
+      if (event.key === "Escape") setOpen(false);
     };
+    document.addEventListener("keydown", handleKeyDown);
 
-    setChat(prev => [...prev, newMessage]);
-
-    setIsTyping(true);
-  };
-
-  const commentEnterSubmit = e => {
-    if (e.key === "Enter" && e.shiftKey == false) {
-      const data = { content: e.target.value };
-      return handleSubmit();
-    }
-  };
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open, setOpen]);
 
   useEffect(() => {
-    if (open) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "auto";
+    if (chatRef.current) {
+      chatRef.current.scrollTop = chatRef.current.scrollHeight;
     }
-  }, [open]);
+  }, [messages, loading, error]);
 
-  useEffect(() => {
-    if (isTyping) {
-      if (chatRef.current) {
-        setTimeout(() => {
-          chatRef.current.scrollTop = chatRef.current.scrollHeight;
-        }, 300);
+  const handleSubmit = async event => {
+    event.preventDefault();
+    const content = text.trim();
+    if (!content || loading) return;
+
+    const nextMessages = [...messages, { role: "user", content }];
+    setMessages(nextMessages);
+    setText("");
+    setError("");
+    setLoading(true);
+
+    try {
+      const response = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: nextMessages }),
+      });
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "No se pudo enviar el mensaje.");
       }
+
+      setMessages(current => [...current, { role: "assistant", content: data.message }]);
+    } catch (requestError) {
+      setError(requestError.message || "No pude conectar con el chat. Inténtalo de nuevo.");
+    } finally {
+      setLoading(false);
+      inputRef.current?.focus();
     }
-  }, [isTyping]);
+  };
+
+  if (!open) return null;
 
   return (
     <>
-      {open && (
-        <>
-          <motion.div
-            className="fixed inset-0 bg-[#00000085] z-20 cursor-pointer backdrop-blur-sm transition-all duration-500 ease-in-out"
-            initial={{ opacity: 0 }}
-            exit={{ opacity: 0 }}
-            defaultValue={{ opacity: 0 }}
-            animate={{ opacity: open ? 1 : 0 }}
-            onClick={() => setOpen(false)}
-          />
-          <motion.div
-            initial={{ opacity: 0, y: 100 }}
-            exit={{ opacity: 0, y: 100 }}
-            defaultValue={{ opacity: 0, y: 100 }}
-            animate={{ opacity: open ? 1 : 0, y: open ? 0 : 100 }}
-            transition={{ duration: 0.5, ease: "easeInOut" }}
-            className="bg-[#f8efff] dark:bg-[#09030e] md:w-5/6 lg:w-2/6 w-5/6 h-5/6 fixed p-4 rounded-xl shadow-xl z-30 top-0.5 left-0.5 right-0.5 bottom-0.5 m-auto flex flex-col"
-          >
-            <div
-              className="absolute top-2 right-2 p-2 cursor-pointer"
-              onClick={() => setOpen(false)}
-            >
-              <GrClose className="dark:text-white text-black" />
-              {/* <i className="fa-solid fa-xmark"></i> */}
-            </div>
-            <div className="flex gap-3 items-end">
-              <div className="rounded-full  bg-purple-400 w-20 relative">
-                <div className="absolute rounded-full text-3xl h-7 w-7 flex justify-center items-center right-0 top-0 z-10">
-                  {error
-                    ? "😵"
-                    : loading
-                    ? "🤔"
-                    : focus
-                    ? "😳"
-                    : isTyping
-                    ? emotions[emotion] || "😀"
-                    : "🙂"}
-                </div>
-                <Image
-                  className="rounded-full"
-                  src={me}
-                  width={512}
-                  height={512}
-                  alt="me"
-                  draggable="false"
-                />
-              </div>
-              <div className="flex flex-col justify-center">
-                <p className="font-bold text-lg">Willy Prado Clon</p>
-                <div className="flex items-center gap-1">
-                  <div
-                    className={`w-2 h-2 rounded-full ${
-                      error ? "bg-red-500" : "bg-green-500"
-                    }`}
-                  ></div>
-                  <p>{error ? "Offline" : "Online"}</p>
-                </div>
-              </div>
-            </div>
-            <div className="w-full bg-purple-500 h-0.5 mt-4"></div>
-            <div
-              ref={chatRef}
-              className={`flex-1 flex-col pb-2 w-full gap-10 overflow-y-auto`}
-            >
-              {chat.map((message, index) => (
-                <Message
-                  key={index}
-                  index={index}
-                  message={message}
-                  setLoading={setLoading}
-                  removeAnimation={removeAnimation}
-                  setIsTyping={setIsTyping}
-                />
-              ))}
-            </div>
-            <motion.form
-              layout
-              id="chatForm"
-              onSubmit={handleSubmit}
-              className={`h-10 flex border-t-2 border-purple-500 dark:bg-[#ffffff36] bg-[#00000015] rounded-b-xl w-full items-start overflow-hidden`}
-            >
-              <textarea
-                className="p-2 flex h-full w-9/12 border-none b resize-none outline-none bg-[#00000000] break-words float-left textarea"
-                onFocus={() => setFocus(true)}
-                onBlur={() => setFocus(false)}
-                value={loading ? "..." : text}
-                onChange={handleChange}
-                disabled={error || loading || isTyping}
-                form="chatForm"
-                onKeyPress={commentEnterSubmit}
-                required
-              />
-              <button
-                type="submit"
-                disabled={error || loading || isTyping || text.length === 0}
-                className={`flex w-3/12 h-10 flex-col justify-center items-center ${
-                  error || loading || text.length === 0
-                    ? "text-gray-500"
-                    : "text-white"
-                } hover:bg-[#da20ff1f]`}
-              >
-                📤
-                {/* <i className="fa-regular fa-paper-plane"></i> */}
-              </button>
-            </motion.form>
-          </motion.div>
-        </>
-      )}
-    </>
-  );
-}
-
-function Message({ message, index, removeAnimation, setLoading, setIsTyping }) {
-  return (
-    <div
-      className={`relative flex w-full mt-4 ${
-        message.user === "user" ? "justify-end pl-16" : "justify-start pr-16"
-      }`}
-    >
-      {message.message && (
-        <div
-          className={`p-2 rounded-2xl text-[#000000aa] font-medium ${
-            message.user === "user" ? "bg-purple-300" : "bg-purple-500"
-          } ${message.message.includes(" ") ? "break-words" : "break-all"}`}
-        >
-          {message.user === "bot" && message.animate ? (
-            <Typewriter
-              options={{
-                delay: 50,
-                cursor: "",
-                loop: false,
-              }}
-              onInit={typewriter => {
-                typewriter
-                  .typeString(message.message)
-                  .callFunction(() => {
-                    removeAnimation(index);
-                    setLoading(false);
-                    setIsTyping(false);
-                  })
-                  .start();
-              }}
+      <motion.button
+        type="button"
+        aria-label="Cerrar chat"
+        className="fixed inset-0 bg-[#00000085] z-20 cursor-default backdrop-blur-sm"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        onClick={() => setOpen(false)}
+      />
+      <motion.section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="chat-title"
+        initial={{ opacity: 0, y: 40 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: 40 }}
+        transition={{ duration: 0.25, ease: "easeOut" }}
+        className="bg-[#f8efff] dark:bg-[#09030e] w-[calc(100%-1rem)] md:w-5/6 lg:w-2/6 h-[min(90dvh,48rem)] fixed p-4 rounded-xl shadow-xl z-30 inset-0 m-auto flex flex-col"
+      >
+        <header className="flex gap-3 items-center pr-10">
+          <div className="rounded-full bg-purple-400 w-14 h-14 relative shrink-0">
+            <Image
+              className="rounded-full"
+              src={me}
+              width={512}
+              height={512}
+              alt=""
+              draggable="false"
             />
-          ) : (
-            message.message
+          </div>
+          <div>
+            <h2 id="chat-title" className="font-bold text-lg">Willy Prado Clon</h2>
+            <p className="text-sm flex items-center gap-2">
+              <span className={`w-2 h-2 rounded-full ${error ? "bg-red-500" : "bg-green-500"}`} />
+              {error ? "No se pudo conectar" : loading ? "Escribiendo…" : "Listo para conversar"}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setOpen(false)}
+            aria-label="Cerrar chat"
+            className="absolute top-3 right-3 p-2 rounded-full hover:bg-purple-200 dark:hover:bg-white/10"
+          >
+            <GrClose aria-hidden="true" className="dark:text-white text-black" />
+          </button>
+        </header>
+
+        <div className="w-full bg-purple-500 h-0.5 mt-4" />
+        <div
+          ref={chatRef}
+          aria-live="polite"
+          className="flex-1 min-h-0 flex flex-col pb-2 w-full overflow-y-auto"
+        >
+          {messages.map((message, index) => (
+            <div
+              key={`${index}-${message.role}`}
+              className={`flex w-full mt-4 ${message.role === "user" ? "justify-end pl-12" : "justify-start pr-12"}`}
+            >
+              <p
+                className={`max-w-full p-3 rounded-2xl font-medium whitespace-pre-wrap break-words text-[#17121b] ${message.role === "user" ? "bg-purple-300" : "bg-purple-200 dark:bg-purple-800 dark:text-white"}`}
+              >
+                {message.content}
+              </p>
+            </div>
+          ))}
+          {loading && (
+            <p className="mt-3 px-2 text-sm text-gray-500" role="status">Willy está escribiendo…</p>
+          )}
+          {error && (
+            <div className="mt-3 p-3 rounded-lg bg-red-100 text-red-800" role="alert">
+              <p>{error}</p>
+              <p className="text-sm mt-1">Puedes volver a enviar tu mensaje.</p>
+            </div>
           )}
         </div>
-      )}
-    </div>
-  );
-}
 
-function useChatScroll(dep) {
-  const ref = useRef(null);
-  useEffect(() => {
-    if (ref.current) {
-      ref.current.scrollTop = ref.current.scrollHeight;
-    }
-  }, [dep]);
-  return ref;
+        <form
+          onSubmit={handleSubmit}
+          className="min-h-12 flex border-t-2 border-purple-500 dark:bg-[#ffffff36] bg-[#00000015] rounded-b-xl w-full items-stretch overflow-hidden"
+        >
+          <label className="sr-only" htmlFor="chat-message">Escribe tu mensaje</label>
+          <textarea
+            id="chat-message"
+            ref={inputRef}
+            className="p-3 flex-1 min-w-0 min-h-12 max-h-32 border-none resize-y outline-none bg-transparent"
+            placeholder="Escribe un mensaje…"
+            value={text}
+            onChange={event => setText(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }
+            }}
+            disabled={loading}
+            maxLength={2000}
+            rows={1}
+          />
+          <button
+            type="submit"
+            aria-label="Enviar mensaje"
+            disabled={loading || !text.trim()}
+            className="w-14 shrink-0 hover:bg-[#da20ff1f] disabled:text-gray-500"
+          >
+            📤
+          </button>
+        </form>
+        <p className="mt-1 text-xs text-gray-500">Enter para enviar · Shift+Enter para nueva línea</p>
+      </motion.section>
+    </>
+  );
 }

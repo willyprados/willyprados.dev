@@ -1,175 +1,93 @@
-import { db } from "@/firebase";
-import axios from "axios";
-import similarity from "compute-cosine-similarity/lib";
-import { collection, getDocs } from "firebase/firestore";
+import { chatKnowledge } from "@/data/chatKnowledge";
 
-let embeddings = [];
-let conversation = [
-  "bot: Hola, soy el clon de Orlando. ¿Qué te gustaría saber de mí?",
-];
-
-async function getEmbeddings() {
-  try {
-    const querySnapshot = await getDocs(collection(db, "info"));
-    for (const doc of querySnapshot.docs) {
-      const element = {
-        text: doc.data().text,
-        embedding: doc.data().embedding,
-        similarity: 0,
-      };
-      embeddings.push(element);
-    }
-  } catch (error) {
-    console.log(`Error getting documents: ${error}`);
-  }
-}
-
-async function getEmbedding(text) {
-  let data = JSON.stringify({
-    input: text,
-    model: "text-embedding-ada-002",
-  });
-
-  let config = {
-    method: "post",
-    maxBodyLength: Infinity,
-    url: "https://api.openai.com/v1/embeddings",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
-    },
-    data: data,
-  };
-
-  const response = await axios.request(config);
-
-  return response.data.data[0].embedding;
-}
-
-async function compare(text, element) {
-  const newEmbedding = await getEmbedding(text);
-  const result = similarity(element.embedding, newEmbedding);
-
-  // element.similarity = result;
-  return result;
-}
-
-async function getResponse(query, context) {
-  let data = JSON.stringify({
-    model: "gpt-3.5-turbo",
-    temperature: 0.7,
-    max_tokens: 150,
-    messages: [
-      {
-        role: "system",
-        content: `${process.env.PERSONALITY} You don't make things up. you don't tell lies. Only answer if you have the question has to do with the following information and you only know this: ${context}. Don't answer if you don't know the answer. This is the conversation between you and the user: ${conversation.join(
-          ", ",
-        )}.`,
-      },
-      {
-        role: "user",
-        content: query,
-      },
-    ],
-  });
-
-  let config = {
-    method: "post",
-    maxBodyLength: Infinity,
-    url: "https://api.openai.com/v1/chat/completions",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
-    },
-    data: data,
-  };
-
-  const response = await axios.request(config);
-
-  return response.data.choices[0].message.content;
-}
+const MAX_MESSAGES = 20;
+const MAX_MESSAGE_LENGTH = 2000;
 
 export default async function handler(req, res) {
-  try {
-    let message = "";
-    const query = req.body.query;
-
-    await getEmbeddings();
-
-    const promises = embeddings.map(async element => {
-      const simil = await compare(query, element);
-      element.similarity = simil;
-      return simil;
-    });
-
-    await Promise.all(promises);
-
-    const newEmbeddings = embeddings.sort(
-      (a, b) => b.similarity - a.similarity,
-    );
-
-    let context = "";
-    newEmbeddings.slice(0, 6).forEach(element => {
-      context += element.text + " ";
-    });
-
-    conversation.push("user: " + query);
-
-    // console.log(context + "\n");
-    // console.log("");
-    // console.log(conversation.join("\n"));
-
-    await getResponse(query, context).then(response => {
-      conversation.push("bot: " + response);
-      message = response;
-    });
-
-    res.status(200).json({ message: message });
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: "Error en la petición", error: error });
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
+    return res.status(405).json({ message: "Método no permitido." });
   }
 
-  // const options = {
-  //   method: "POST",
-  //   headers: {
-  //     "content-type": "application/json",
-  //     "X-RapidAPI-Key": process.env.RAPID_KEY,
-  //     "X-RapidAPI-Host": process.env.RAPID_HOST,
-  //   },
-  //   body: JSON.stringify({
-  //     model: "gpt-3.5-turbo",
-  //     temperature: 0.8,
-  //     max_tokens: 150,
-  //     messages: [
-  //       {
-  //         role: "system",
-  //         content:
-  //           process.env.PERSONALITY
-  //       },
-  //       { role: "user", content: query },
-  //     ],
-  //   }),
-  // };
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) {
+    return res.status(503).json({
+      message: "El chat no está configurado. Añade OPENAI_API_KEY al entorno del servidor.",
+    });
+  }
 
-  // try {
-  //   await fetch("https://openai80.p.rapidapi.com/chat/completions", options)
-  //     .then((response) => response.json())
-  //     .then((response) => {
-  //       message = response?.choices[0]?.message?.content;
-  //       console.log("Peticion completada");
-  //     })
-  //     .catch((err) => {
-  //       console.error(err);
-  //       res.status(500).json({ message: "Error en la petición", error: err });
-  //     });
-  // } catch (error) {
-  //   console.error(error);
-  //   res.status(500).json({ message: "Error en la petición", error: error });
-  // }
-  // res.status(200).json({ message: message });
+  const incomingMessages = req.body?.messages;
+  if (!Array.isArray(incomingMessages) || incomingMessages.length === 0) {
+    return res.status(400).json({ message: "Envía al menos un mensaje." });
+  }
+
+  const messages = incomingMessages
+    .filter(
+      item =>
+        item &&
+        ["user", "assistant"].includes(item.role) &&
+        typeof item.content === "string" &&
+        item.content.trim().length > 0,
+    )
+    .slice(-MAX_MESSAGES)
+    .map(item => ({
+      role: item.role,
+      content: item.content.trim().slice(0, MAX_MESSAGE_LENGTH),
+    }));
+
+  if (!messages.length || messages[messages.length - 1].role !== "user") {
+    return res.status(400).json({ message: "El último mensaje debe ser del usuario." });
+  }
+
+  const systemPrompt = [
+    process.env.PERSONALITY ||
+      "Eres el clon conversacional de Willy Prado, desarrollador UX Engineer. Habla en primera persona, con cercanía y naturalidad. Responde en el idioma del usuario.",
+    "Responde preguntas sobre Willy y sus proyectos usando únicamente la información de referencia incluida abajo. Si no hay datos suficientes, dilo con claridad y sugiere cómo contactar con Willy. Puedes mantener una conversación cordial sobre otros temas, pero no inventes datos personales ni profesionales.",
+    `Información de referencia:\n${chatKnowledge}`,
+  ].join("\n\n");
+
+  try {
+    const response = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      signal: AbortSignal.timeout(25_000),
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: process.env.OPENAI_CHAT_MODEL || "gpt-4o-mini",
+        temperature: 0.7,
+        max_tokens: 400,
+        messages: [{ role: "system", content: systemPrompt }, ...messages],
+      }),
+    });
+
+    const data = await response.json();
+    if (!response.ok) {
+      console.error("OpenAI chat error:", data?.error?.message || response.status);
+      return res.status(502).json({
+        message: "No pude generar una respuesta ahora. Inténtalo de nuevo en un momento.",
+      });
+    }
+
+    const message = data.choices?.[0]?.message?.content?.trim();
+    if (!message) {
+      return res.status(502).json({ message: "El chat devolvió una respuesta vacía." });
+    }
+
+    return res.status(200).json({ message });
+  } catch (error) {
+    console.error("Chat request failed:", error);
+    return res.status(502).json({
+      message: "No pude conectar con el chat. Comprueba tu conexión e inténtalo de nuevo.",
+    });
+  }
 }
 
 export const config = {
-  runtime: "edge",
+  api: {
+    bodyParser: {
+      sizeLimit: "64kb",
+    },
+  },
 };
