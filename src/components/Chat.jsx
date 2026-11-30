@@ -58,7 +58,18 @@ export default function Chat({ open, setOpen }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ messages: nextMessages }),
       });
-      const data = await response.json();
+      const responseText = await response.text();
+      let data;
+
+      try {
+        data = JSON.parse(responseText);
+      } catch {
+        throw new Error(
+          response.ok
+            ? "El servidor devolvió una respuesta no válida. Inténtalo de nuevo."
+            : `El servidor del chat respondió con un error (${response.status}). Inténtalo más tarde.`,
+        );
+      }
 
       if (!response.ok) {
         throw new Error(data.message || "No se pudo enviar el mensaje.");

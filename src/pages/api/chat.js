@@ -3,22 +3,35 @@ import { chatKnowledge } from "@/data/chatKnowledge";
 const MAX_MESSAGES = 20;
 const MAX_MESSAGE_LENGTH = 2000;
 
-export default async function handler(req, res) {
-  if (req.method !== "POST") {
-    res.setHeader("Allow", "POST");
-    return res.status(405).json({ message: "Método no permitido." });
+function jsonResponse(body, status = 200, headers = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      ...headers,
+    },
+  });
+}
+
+export default async function handler(request) {
+  if (request.method !== "POST") {
+    return jsonResponse(
+      { message: "Método no permitido." },
+      405,
+      { Allow: "POST" },
+    );
   }
 
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) {
-    return res.status(503).json({
-      message: "El chat no está configurado. Añade OPENAI_API_KEY al entorno del servidor.",
-    });
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ message: "El cuerpo de la petición no es JSON válido." }, 400);
   }
 
-  const incomingMessages = req.body?.messages;
+  const incomingMessages = body?.messages;
   if (!Array.isArray(incomingMessages) || incomingMessages.length === 0) {
-    return res.status(400).json({ message: "Envía al menos un mensaje." });
+    return jsonResponse({ message: "Envía al menos un mensaje." }, 400);
   }
 
   const messages = incomingMessages
@@ -36,7 +49,15 @@ export default async function handler(req, res) {
     }));
 
   if (!messages.length || messages[messages.length - 1].role !== "user") {
-    return res.status(400).json({ message: "El último mensaje debe ser del usuario." });
+    return jsonResponse({ message: "El último mensaje debe ser del usuario." }, 400);
+  }
+
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) {
+    return jsonResponse(
+      { message: "El chat no está configurado. Añade OPENAI_API_KEY al entorno del servidor." },
+      503,
+    );
   }
 
   const systemPrompt = [
@@ -65,22 +86,24 @@ export default async function handler(req, res) {
     const data = await response.json();
     if (!response.ok) {
       console.error("OpenAI chat error:", data?.error?.message || response.status);
-      return res.status(502).json({
-        message: "No pude generar una respuesta ahora. Inténtalo de nuevo en un momento.",
-      });
+      return jsonResponse(
+        { message: "No pude generar una respuesta ahora. Inténtalo de nuevo en un momento." },
+        502,
+      );
     }
 
     const message = data.choices?.[0]?.message?.content?.trim();
     if (!message) {
-      return res.status(502).json({ message: "El chat devolvió una respuesta vacía." });
+      return jsonResponse({ message: "El chat devolvió una respuesta vacía." }, 502);
     }
 
-    return res.status(200).json({ message });
+    return jsonResponse({ message });
   } catch (error) {
     console.error("Chat request failed:", error);
-    return res.status(502).json({
-      message: "No pude conectar con el chat. Comprueba tu conexión e inténtalo de nuevo.",
-    });
+    return jsonResponse(
+      { message: "No pude conectar con el chat. Comprueba tu conexión e inténtalo de nuevo." },
+      502,
+    );
   }
 }
 
